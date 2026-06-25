@@ -94,6 +94,11 @@ body{
 .venue-logo{display:block;width:auto}
 .brand-sub .logo-aster{height:19px}
 .brand-sub .logo-hl{height:17px}
+.brand-sub .logo-lighter{height:24px}
+.venue-text,.ttl-venue-text,.th-venue-text{font-weight:800;color:var(--cyan);letter-spacing:.02em;white-space:nowrap}
+.venue-text{font-size:14px}
+.ttl-venue-text{font-size:12px;vertical-align:1px;margin-left:4px}
+.th-venue-text{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
 .venue{padding:2px 8px;border-radius:999px;border:1px solid var(--line-2);font-weight:600}
 .venue-a{color:var(--amber);border-color:rgba(255,194,92,.3)}
 .venue-h{color:var(--cyan);border-color:rgba(79,214,230,.3)}
@@ -360,10 +365,13 @@ body{
 /* ---- venue logos ---- */
 .ttl-logo{height:15px;width:auto;vertical-align:-3px}
 .ttl-logo.logo-hl{height:15px}
+.ttl-logo.logo-lighter{height:19px;vertical-align:-5px}
 .ch-coin{color:var(--txt);font-weight:800;letter-spacing:.02em}
 .lg-logo{height:13px;width:auto;vertical-align:-2px;margin-right:3px}
 .th-logo{height:13px;width:auto;display:inline-block;vertical-align:middle;opacity:.9}
 .th-logo.logo-hl{height:13px}
+.lg-logo.logo-lighter{height:17px;vertical-align:-4px}
+.th-logo.logo-lighter{height:16px}
 
 /* ---- price chart (main feature) ---- */
 .chart-head{flex-wrap:wrap;gap:12px}
@@ -428,10 +436,11 @@ body{
 .panels .tbl th{padding:6px 7px;font-size:11px}
 .panels .th-logo{height:11px}
 .panels .th-logo.logo-hl{height:10px}
+.panels .th-logo.logo-lighter{height:13px}
 .panels #cardSpread .sd-bar{height:52px}
 .panels #cardSpread .sd-wrap{gap:9px}
 
-/* ---- spread decomposition (the "fairly big" quote build-up off the HL hedge) ---- */
+/* ---- spread decomposition (the quote build-up off the hedge venue) ---- */
 .sd-wrap{display:flex;flex-direction:column;justify-content:center;gap:11px;height:100%}
 .sd-wrap .empty{margin:auto;color:var(--muted)}
 .sd-ends{display:flex;justify-content:space-between;font-family:var(--mono);font-size:13px;font-weight:600}

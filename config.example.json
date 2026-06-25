@@ -3,13 +3,15 @@
 
   "bind_host": "127.0.0.1",
   "bind_port": 8787,
+  "hedge_venue": "lighter",
 
   "vps": {
-    "_comment": "SSH target for the host running the native xemm_eval binary (read-only probes).",
+    "_comment": "SSH target for the host running the native XEMM binary (read-only probes).",
     "ssh_target": "user@YOUR_VPS_HOST",
     "ssh_key": "~/.ssh/your-vps-key.pem",
     "deploy_dir": "/home/user/your-trading-repo",
-    "process_name": "xemm_eval",
+    "process_name": "xemm_lighter_aster",
+    "process_names": ["xemm_lighter_aster", "xemm_eval"],
     "container_name": "xemm-hype-soak",
     "connect_timeout_s": 12
   },
@@ -18,7 +20,7 @@
   "trading_root": "..",
 
   "chart": {
-    "_comment": "The market shown on the main price chart. coin = HL coin, symbol = Aster symbol.",
+    "_comment": "The market shown on the main price chart. coin = hedge venue coin, symbol = Aster symbol.",
     "coin": "HYPE",
     "symbol": "HYPEUSDT",
     "history_minutes": 240,

@@ -5,3 +5,4 @@ requests==2.32.5
 eth-account==0.13.7
 eth-abi==5.2.0
 eth-utils==5.3.1
+lighter-sdk==1.1.0

@@ -28,7 +28,8 @@
     <div class="brand-sub">
       <img class="venue-logo logo-aster" src="/static/aster_logo.svg" alt="Aster">
       <span class="arrow">maker&nbsp;⇄&nbsp;hedge</span>
-      <img class="venue-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid">
+      <img class="venue-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid" data-hedge-logo data-lighter-src="/static/lighter_logo.svg">
+      <span class="venue-text" data-hedge-logo-text hidden>Hyperliquid</span>
     </div>
   </div>
 
@@ -40,7 +41,7 @@
     <div id="apiLatChip" class="api-lat" title="AWS Tokyo VPS → exchange API latency (best-of-3 TTFB), refreshed ~every 20 min">
       <span class="al-lbl">AWS Tokyo VPS→API</span>
       <span class="al-aster">Aster <b id="alAster">—</b></span>
-      <span class="al-hl">HL <b id="alHl">—</b></span>
+      <span class="al-hl"><span data-hedge-short>HL</span> <b id="alHl">—</b></span>
     </div>
     <div class="since-chip" title="cutoff — same as remote scripts/pnl.py">
       <span class="k">since</span><span id="sinceVal" class="v">—</span><span id="sinceSrc" class="src"></span><span id="sinceElapsed" class="since-elapsed"></span>
@@ -69,7 +70,7 @@
         <div class="kpi-foot"><div class="wr-bar"><span id="wrFill"></span></div><span id="wrCount" class="muted"></span></div>
       </div>
       <div class="kpi kpi-spread">
-        <div class="kpi-label">Aster-HL spread</div>
+        <div class="kpi-label">Aster-<span data-hedge-short>HL</span> spread</div>
         <div id="spreadVal" class="kpi-val num">—</div>
         <div id="spreadFoot" class="kpi-foot">—</div>
       </div>
@@ -98,11 +99,11 @@
     <!-- ★ MAIN FEATURE: live dual-venue price chart with every trade marked -->
     <section class="card chart-card" id="cardChart">
       <div class="card-head chart-head">
-        <h2><span class="ch-coin">HYPE</span> price · <img class="ttl-logo" src="/static/aster_logo.svg" alt="Aster"> <span class="muted">vs</span> <img class="ttl-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid"> <span class="muted small" id="chartSub">— live, every fill marked</span></h2>
+        <h2><span class="ch-coin">HYPE</span> price · <img class="ttl-logo" src="/static/aster_logo.svg" alt="Aster"> <span class="muted">vs</span> <img class="ttl-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid" data-hedge-logo data-lighter-src="/static/lighter_logo.svg"><span class="ttl-venue-text" data-hedge-logo-text hidden>Hyperliquid</span> <span class="muted small" id="chartSub">— live, every fill marked</span></h2>
         <div class="chart-controls">
           <div class="chart-legend">
             <span class="lg lg-aster"><i></i><img class="lg-logo" src="/static/aster_mark.svg" alt="">Aster <b id="lgAster">—</b></span>
-            <span class="lg lg-hl"><i></i><img class="lg-logo" src="/static/hl_mark.svg" alt="">Hyperliquid <b id="lgHl">—</b></span>
+            <span class="lg lg-hl"><i></i><img class="lg-logo" src="/static/hl_mark.svg" alt="" data-hedge-logo data-lighter-src="/static/lighter_mark.svg"><span data-hedge-name>Hyperliquid</span> <b id="lgHl">—</b></span>
             <span class="lg lg-basis"><i></i>basis <b id="lgBasis">—</b></span>
             <span class="lg lg-buy"><i>▲</i>buy</span>
             <span class="lg lg-sell"><i>▼</i>sell</span>
@@ -149,7 +150,7 @@
         <div class="card-head"><h2>positions &amp; net delta</h2><span id="posTag" class="tag">—</span></div>
         <div class="card-body">
           <table class="tbl" id="posTable">
-            <thead><tr><th>coin</th><th class="r">mid</th><th class="r"><img class="th-logo" src="/static/aster_logo.svg" alt="Aster"></th><th class="r"><img class="th-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid"></th><th class="r">net</th><th class="r">net $</th><th class="r">uPnL</th></tr></thead>
+            <thead><tr><th>coin</th><th class="r">mid</th><th class="r"><img class="th-logo" src="/static/aster_logo.svg" alt="Aster"></th><th class="r"><img class="th-logo logo-hl" src="/static/hl_logo.svg" alt="Hyperliquid" data-hedge-logo data-lighter-src="/static/lighter_logo.svg"><span class="th-venue-text" data-hedge-logo-text hidden>Hyperliquid</span></th><th class="r">net</th><th class="r">net $</th><th class="r">uPnL</th></tr></thead>
             <tbody id="posBody"><tr><td colspan="7" class="empty">loading…</td></tr></tbody>
           </table>
           <div id="quoteNotice" class="quote-notice" hidden></div>
@@ -187,7 +188,7 @@
 
       <section class="card p-wide" id="cardSpread">
         <div class="card-head">
-          <h2>quote spread decomposition <span class="muted small">— how the maker quote is built off the HL hedge</span></h2>
+          <h2>quote spread decomposition <span class="muted small">— how the maker quote is built off the <span data-hedge-short>HL</span> hedge</span></h2>
           <span id="spreadTag" class="tag tag-cfg">—</span>
         </div>
         <div class="card-body">
@@ -202,7 +203,7 @@
   <aside class="rail">
     <section class="card rail-card" id="cardFeed">
       <div class="card-head">
-        <h2>trade history<span class="ch-sub muted small">— Aster + HL · <span id="lastTradeAgo" class="last-trade" title="time since the last completed round">last trade —</span></span></h2>
+        <h2>trade history<span class="ch-sub muted small">— Aster + <span data-hedge-short>HL</span> · <span id="lastTradeAgo" class="last-trade" title="time since the last completed round">last trade —</span></span></h2>
         <span id="feedTag" class="tag">—</span>
       </div>
       <div id="todayBar" class="today-bar">

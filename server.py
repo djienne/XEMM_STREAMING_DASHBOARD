@@ -52,6 +52,9 @@ def load_config() -> dict:
         cfg["bind_port"] = int(os.environ["XEMM_BIND_PORT"])
     if os.environ.get("XEMM_ALLOW_REMOTE_BIND"):
         cfg["allow_remote_bind"] = os.environ["XEMM_ALLOW_REMOTE_BIND"] not in ("", "0", "false", "False")
+    hv = os.environ.get("XEMM_HEDGE_VENUE") or cfg.get("hedge_venue") or "lighter"
+    hv = str(hv).strip().lower()
+    cfg["hedge_venue"] = "hyperliquid" if hv in ("hl", "hyperliquid") else "lighter"
     root = os.environ.get("XEMM_TRADING_ROOT") or cfg.get("trading_root", "..")
     cfg["_root_abs"] = os.path.abspath(root if os.path.isabs(root) else os.path.join(HERE, root))
     return cfg
@@ -79,10 +82,14 @@ def configured_since(cfg: dict) -> dict | None:
     }
 
 
-def parse_live_config(root: str) -> dict:
+def parse_live_config(root: str, cfg: dict | None = None) -> dict:
     """Best-effort read of the live edge/quote/breaker settings from config-live-hype.toml (for display)."""
     path = os.path.join(root, "config-live-hype.toml")
-    out: dict = {"path": "config-live-hype.toml"}
+    hedge_venue = (cfg or {}).get("hedge_venue", "lighter")
+    hedge_label = "Hyperliquid" if hedge_venue == "hyperliquid" else "Lighter"
+    hedge_short = "HL" if hedge_venue == "hyperliquid" else "Lighter"
+    out: dict = {"path": "config-live-hype.toml", "hedge_venue": hedge_venue,
+                 "hedge_label": hedge_label, "hedge_short": hedge_short}
     try:
         text = open(path, encoding="utf-8").read()
     except OSError:
@@ -94,7 +101,16 @@ def parse_live_config(root: str) -> dict:
 
     edge = {k: num(k) for k in ("min_net_profit_bps", "slippage_buffer_bps", "latency_buffer_bps",
                                 "basis_buffer_bps", "funding_buffer_bps",
-                                "aster_maker_fee_bps", "hyperliquid_taker_fee_bps")}
+                                "aster_maker_fee_bps", "hyperliquid_taker_fee_bps",
+                                "lighter_taker_fee_bps")}
+    if hedge_venue == "lighter":
+        edge["aster_maker_fee_bps"] = 0.0
+        edge["lighter_taker_fee_bps"] = 0.0
+    edge["hedge_taker_fee_bps"] = (edge.get("hyperliquid_taker_fee_bps")
+                                   if hedge_venue == "hyperliquid"
+                                   else (edge.get("lighter_taker_fee_bps")
+                                         if edge.get("lighter_taker_fee_bps") is not None
+                                         else 0.0))
     required = sum(v for k, v in edge.items()
                    if v is not None and k.endswith(("profit_bps", "buffer_bps")))
     markets = re.findall(r'aster_symbol\s*=\s*"([^"]+)"', text)
@@ -108,12 +124,13 @@ def parse_live_config(root: str) -> dict:
         "edge": edge,
         "required_edge_bps": round(required, 2) if required else None,
         "roundtrip_fee_bps": round((edge.get("aster_maker_fee_bps") or 0)
-                                   + (edge.get("hyperliquid_taker_fee_bps") or 0), 2),
+                                   + (edge.get("hedge_taker_fee_bps") or 0), 2),
         "desired_notional": num("desired_notional"),
         "breaker_max_loss_usd": num("max_cumulative_loss_usdc"),
         "position_cap": {
             "aster_notional": round(a_cap * lev, 2) if a_cap else None,
             "hl_notional": round(h_cap * lev, 2) if h_cap else None,
+            "hedge_notional": round(h_cap * lev, 2) if h_cap else None,
             "enforced": bool(re.search(r'^\s*enforce_position_cap\s*=\s*true', text, re.M)),
         },
         "markets": markets,
@@ -155,6 +172,9 @@ class State:
             return {
                 "server_time": int(time.time() * 1000),
                 "started_at": self.started_at,
+                "hedge_venue": self.live_config.get("hedge_venue") or self.live.get("hedge_venue") or "lighter",
+                "hedge_label": self.live_config.get("hedge_label") or self.live.get("hedge_display") or "Lighter",
+                "hedge_short": self.live_config.get("hedge_short") or self.live.get("hedge_short") or "Lighter",
                 "since": self.since,
                 "live": self.live,
                 "health": self.health,
@@ -209,9 +229,13 @@ def _supervise(fn, cfg, state: State):
 def live_loop(cfg, state: State):
     root = cfg["_root_abs"]
     period = cfg["refresh"]["live_s"]
+    ch = cfg.get("chart", {})
+    coin = ch.get("coin", "HYPE")
+    symbol = ch.get("symbol", "HYPEUSDT")
+    hedge_venue = cfg.get("hedge_venue", "lighter")
     while True:
         try:
-            snap = collectors.fast_snapshot(root)
+            snap = collectors.fast_snapshot(root, hedge_venue, coin, symbol)
             with state.lock:
                 state.live = snap
             # detect genuinely new maker fills -> kick the heavy refresh for prompt win/loss
@@ -276,6 +300,7 @@ def price_loop(cfg, state: State):
     ch = cfg.get("chart", {})
     coin = ch.get("coin", "HYPE")
     symbol = ch.get("symbol", "HYPEUSDT")
+    hedge_venue = cfg.get("hedge_venue", "lighter")
     hist_minutes = int(ch.get("history_minutes", 240))
 
     # Durable second-resolution tick archive in SQLite (ts PRIMARY KEY, indexed for range queries):
@@ -292,7 +317,7 @@ def price_loop(cfg, state: State):
                 state.price_live.append(r)
 
     # Prices come primarily from WebSockets; REST is fallback + a periodic sanity check.
-    feed = ws_prices.WsPriceFeed(coin, symbol)
+    feed = ws_prices.WsPriceFeed(coin, symbol, hedge_venue, root=root)
     feed.start()
     last_seed = 0.0
     last_sanity = 0.0
@@ -300,19 +325,22 @@ def price_loop(cfg, state: State):
         now = time.time()
         try:
             if now - last_seed > 90:
-                hist = collectors.seed_prices(root, coin, symbol, hist_minutes)
+                hist = collectors.seed_prices(root, coin, symbol, hist_minutes, hedge_venue)
                 if hist:
                     with state.lock:
                         state.price_hist = hist
                         state.chart_meta = {"coin": coin, "symbol": symbol,
-                                            "history_minutes": hist_minutes}
+                                            "history_minutes": hist_minutes,
+                                            "hedge_venue": hedge_venue,
+                                            "hedge_label": "Hyperliquid" if hedge_venue == "hyperliquid" else "Lighter",
+                                            "hedge_short": "HL" if hedge_venue == "hyperliquid" else "Lighter"}
                     last_seed = now
 
             a, h, ages = feed.mids()
             src = "ws"
             do_sanity = now - last_sanity > 120
             if a is None or h is None or do_sanity:
-                rest = collectors.price_tick(root, coin, symbol)
+                rest = collectors.price_tick(root, coin, symbol, hedge_venue)
                 if do_sanity:                      # REST sanity check: if WS drifts from REST, trust REST
                     last_sanity = now
                     if a and rest.get("aster") and abs(a - rest["aster"]) / rest["aster"] > 0.002:
@@ -327,11 +355,18 @@ def price_loop(cfg, state: State):
                     h, src = rest.get("hl"), "rest"
 
             tick = {"t": int(now * 1000), "aster": a, "hl": h}
+            tick["hedge"] = h
+            tick["hedge_venue"] = hedge_venue
             if tick["aster"] or tick["hl"]:
                 with state.lock:
                     state.price_live.append(tick)
                     state.chart_meta = {**state.chart_meta, "feed": src,
-                                        "ws_age_s": ages.get("aster_age"), "ws_hl_age_s": ages.get("hl_age")}
+                                        "ws_age_s": ages.get("aster_age"),
+                                        "ws_hl_age_s": ages.get("hl_age"),
+                                        "ws_hedge_age_s": ages.get("hedge_age"),
+                                        "hedge_venue": hedge_venue,
+                                        "hedge_label": "Hyperliquid" if hedge_venue == "hyperliquid" else "Lighter",
+                                        "hedge_short": "HL" if hedge_venue == "hyperliquid" else "Lighter"}
                 _save_tick(db, tick)
         except Exception:  # noqa: BLE001
             pass
@@ -476,6 +511,9 @@ def stats_loop(cfg, state: State):
     since_override = configured_since(cfg)
     fallback = local_pnl_fallback(root)        # mirrors local pnl.py; no invented third cutoff
     ch = cfg.get("chart", {})
+    coin = ch.get("coin", "HYPE")
+    symbol = ch.get("symbol", "HYPEUSDT")
+    hedge_venue = cfg.get("hedge_venue", "lighter")
     db_path = ch.get("tick_db", "data/prices.sqlite")
     db_path = db_path if os.path.isabs(db_path) else os.path.join(HERE, db_path)
     rounds_db = _open_rounds_db(db_path)        # durable trade-history archive (own connection)
@@ -495,7 +533,13 @@ def stats_loop(cfg, state: State):
         since = (since_override or {}).get("value") or since_value() or fallback
         if since:
             try:
-                d = collectors.heavy_stats(root, since)
+                d = collectors.heavy_stats(
+                    root, since,
+                    hedge_venue_name=hedge_venue,
+                    coin=coin,
+                    symbol=symbol,
+                    history_db_path=db_path,
+                )
                 if d.get("ok"):
                     with state.lock:
                         state.stats = d
@@ -664,9 +708,12 @@ def main():
     if since_override:
         state.since = since_override
     try:
-        state.live_config = parse_live_config(cfg["_root_abs"])
+        state.live_config = parse_live_config(cfg["_root_abs"], cfg)
     except Exception:  # noqa: BLE001
-        state.live_config = {}
+        hv = cfg.get("hedge_venue", "lighter")
+        state.live_config = {"hedge_venue": hv,
+                             "hedge_label": "Hyperliquid" if hv == "hyperliquid" else "Lighter",
+                             "hedge_short": "HL" if hv == "hyperliquid" else "Lighter"}
     rb = cfg.get("chart", {}).get("resolution_buckets")
     if rb:
         try:
@@ -690,6 +737,7 @@ def main():
     print("  XEMM live dashboard")
     print(f"  serving      {url}")
     print(f"  trading root {cfg['_root_abs']}")
+    print(f"  hedge venue  {cfg.get('hedge_venue', 'lighter')}")
     print(f"  VPS          {cfg['vps']['ssh_target']}  ({cfg['vps']['process_name']})")
     print(f"  refresh      live {cfg['refresh']['live_s']}s · "
           f"health {cfg['refresh']['health_s']}s · stats {cfg['refresh']['stats_s']}s")

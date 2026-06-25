@@ -5,7 +5,7 @@
 FROM python:3.12-slim
 
 # - openssh-client : vps_health.py shells out to `ssh` for the read-only VPS health + latency probes
-# - ca-certificates: TLS to the Aster / Hyperliquid REST + WebSocket endpoints
+# - ca-certificates: TLS to the Aster / hedge venue REST + WebSocket endpoints
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # App code only. Data (data/), creds and the trading repo are MOUNTED at runtime, never baked in.
 # config*.json copies config.example.json always, plus your local (gitignored) config.json if present.
-COPY server.py collectors.py vps_health.py ws_prices.py ./
+COPY server.py collectors.py vps_health.py ws_prices.py hedge_venue.py ./
 COPY config*.json ./
 COPY static/ ./static/
 COPY gifs/ ./gifs/

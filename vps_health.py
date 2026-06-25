@@ -2,7 +2,7 @@
 """Read-only VPS health probe for the XEMM live dashboard.
 
 Opens ONE ssh session and runs a single remote bash script that gathers everything the
-dashboard needs about the host running the *native* `xemm_eval` binary:
+dashboard needs about the host running the native XEMM binary:
 
   * the live process (pid / uptime / %cpu / %mem / rss / full launch command),
   * host metrics (uptime, load average, RAM, disk),
@@ -31,8 +31,13 @@ cd "$DEPLOY_DIR" 2>/dev/null || cd /
 now=$(date +%s)
 printf 'NOW_EPOCH\t%s\n' "$now"
 
-# --- the live xemm_eval process(es): one PROC line each (Python picks the --mode live one) ---
-pids=$(pgrep -f "$PROC_NAME" 2>/dev/null)
+# --- the live XEMM process(es): one PROC line each (Python picks the --mode live one) ---
+pids=""
+for name in $PROC_NAMES; do
+  found=$(pgrep -f "$name" 2>/dev/null)
+  [ -n "$found" ] && pids="$pids $found"
+done
+pids=$(printf '%s\n' $pids | awk 'NF && !seen[$1]++ {print $1}' | tr '\n' ' ')
 if [ -n "$pids" ]; then
   ps -p $(echo $pids | tr ' ' ',') -o pid=,etimes=,pcpu=,pmem=,rss= -o args= 2>/dev/null | \
   while read -r pid etimes pcpu pmem rss args; do
@@ -98,9 +103,10 @@ def probe(cfg: dict, timeout: float = 25.0) -> dict:
     """Run the remote probe once. Returns a structured dict; never raises (errors -> reachable=False)."""
     v = cfg["vps"]
     env = os.environ.copy()
+    proc_names = " ".join(_process_names(cfg))
     script = (
         f'DEPLOY_DIR={_sh(v["deploy_dir"])}; '
-        f'PROC_NAME={_sh(v["process_name"])}; '
+        f'PROC_NAMES={_sh(proc_names)}; '
         f'CONTAINER_NAME={_sh(v["container_name"])}; '
         + _REMOTE_SCRIPT
     )
@@ -149,8 +155,8 @@ def _parse(out: str, cfg: dict) -> dict:
         vals = rows.get(key)
         return vals[0] if vals else default
 
-    proc_name = cfg.get("vps", {}).get("process_name", "xemm_eval")
-    bot_procs = [p for p in procs if _is_process_cmd(p["cmd"], proc_name)]
+    proc_names = _process_names(cfg)
+    bot_procs = [p for p in procs if _is_process_cmd(p["cmd"], proc_names)]
 
     # Pick the live process: prefer one whose command contains "--mode live".
     live = next((p for p in bot_procs if "--mode live" in p["cmd"]), None)
@@ -207,14 +213,30 @@ def _parse(out: str, cfg: dict) -> dict:
     return health
 
 
-def _is_process_cmd(cmd: str, proc_name: str) -> bool:
+def _process_names(cfg: dict) -> list[str]:
+    v = cfg.get("vps", {})
+    names = v.get("process_names") or []
+    if isinstance(names, str):
+        names = [names]
+    if v.get("process_name"):
+        names.insert(0, v["process_name"])
+    out = []
+    for name in names or ["xemm_eval"]:
+        name = str(name).strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _is_process_cmd(cmd: str, proc_names: list[str]) -> bool:
     """True only when the command's executable is the bot binary.
 
     `pgrep -f xemm_eval` also matches compiler commands such as
     `rustc --crate-name xemm_eval`; those must not produce a false green bot status.
     """
     exe = (cmd or "").strip().split(" ", 1)[0]
-    return os.path.basename(exe) in {proc_name, f"{proc_name}.exe"}
+    base = os.path.basename(exe)
+    return any(base in {name, f"{name}.exe"} for name in proc_names)
 
 
 def _resolve_since_from_rows(g):
@@ -233,7 +255,7 @@ def _resolve_since_from_rows(g):
 
 
 # ---- VPS -> exchange API latency (measured ON the VPS; throttled to ~once/20min by the caller) ----
-_LATENCY_SCRIPT = r"""
+_LATENCY_SCRIPT_BASE = r"""
 set +e
 sample() {  # $1=method $2=url $3=data -> best (min) TTFB in ms over 3 tries
   best=99999
@@ -250,13 +272,21 @@ sample() {  # $1=method $2=url $3=data -> best (min) TTFB in ms over 3 tries
   echo "$best"
 }
 printf 'ASTER_MS\t%s\n' "$(sample GET https://fapi.asterdex.com/fapi/v1/time '')"
-printf 'HL_MS\t%s\n' "$(sample POST https://api.hyperliquid.xyz/info '{\"type\":\"allMids\"}')"
 """
 
 
+def _latency_script(cfg: dict) -> str:
+    hedge_venue = str(cfg.get("hedge_venue") or "lighter").lower()
+    if hedge_venue in ("hl", "hyperliquid"):
+        hedge = "printf 'HEDGE_MS\\t%s\\n' \"$(sample POST https://api.hyperliquid.xyz/info '{\\\"type\\\":\\\"allMids\\\"}')\"\n"
+    else:
+        hedge = "printf 'HEDGE_MS\\t%s\\n' \"$(sample GET https://mainnet.zklighter.elliot.ai/api/v1/orderBooks '')\"\n"
+    return _LATENCY_SCRIPT_BASE + hedge
+
+
 def measure_api_latency(cfg: dict, timeout: float = 45.0) -> dict:
-    """SSH to the VPS and measure best-of-3 TTFB to the Aster + Hyperliquid APIs (ms)."""
-    script = _LATENCY_SCRIPT.replace("\r\n", "\n").replace("\r", "\n")
+    """SSH to the VPS and measure best-of-3 TTFB to the Aster + hedge venue APIs (ms)."""
+    script = _latency_script(cfg).replace("\r\n", "\n").replace("\r", "\n")
     try:
         r = subprocess.run(_ssh_cmd(cfg), input=script.encode("utf-8"),
                            capture_output=True, timeout=timeout, env=os.environ.copy())
@@ -268,11 +298,15 @@ def measure_api_latency(cfg: dict, timeout: float = 45.0) -> dict:
         if "\t" in line:
             k, _, v = line.partition("\t")
             vals[k] = v.strip()
-    a, h = _int(vals.get("ASTER_MS")), _int(vals.get("HL_MS"))
+    a, h = _int(vals.get("ASTER_MS")), _int(vals.get("HEDGE_MS"))
     if a is None and h is None:
         return {"ok": False, "error": (r.stderr.decode("utf-8", "replace") or "no result").strip()[:200],
                 "checked_at": _now_iso()}
-    return {"ok": True, "aster_ms": a, "hl_ms": h, "checked_at": _now_iso()}
+    hedge_venue = "hyperliquid" if str(cfg.get("hedge_venue") or "").lower() in ("hl", "hyperliquid") else "lighter"
+    return {"ok": True, "aster_ms": a, "hl_ms": h, "hedge_ms": h,
+            "hedge_venue": hedge_venue,
+            "hedge_label": "Hyperliquid" if hedge_venue == "hyperliquid" else "Lighter",
+            "checked_at": _now_iso()}
 
 
 def resolve_since(cfg: dict, health: dict | None = None) -> dict:

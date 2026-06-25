@@ -63,6 +63,37 @@ const f = {
   short(addr) { return addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "—"; },
 };
 
+function hedgeInfo(st) {
+  const live = (st && st.live) || {}, cfg = (st && st.live_config) || {}, meta = (st && st.prices && st.prices.meta) || {};
+  const venue = (st && st.hedge_venue) || live.hedge_venue || cfg.hedge_venue || meta.hedge_venue || "lighter";
+  const isHl = String(venue).toLowerCase() === "hyperliquid";
+  const name = (st && st.hedge_label) || live.hedge_display || cfg.hedge_label || meta.hedge_label || (isHl ? "Hyperliquid" : "Lighter");
+  const short = (st && st.hedge_short) || live.hedge_short || cfg.hedge_short || meta.hedge_short || (isHl ? "HL" : "Lighter");
+  return { venue, name, short, isHl };
+}
+
+function applyHedgeLabels(st) {
+  const h = hedgeInfo(st || ui.lastState || {});
+  document.querySelectorAll("[data-hedge-name]").forEach(el => { el.textContent = h.name; });
+  document.querySelectorAll("[data-hedge-short]").forEach(el => { el.textContent = h.short; });
+  document.querySelectorAll("[data-hedge-logo]").forEach(el => {
+    if (!el.dataset.defaultSrc) el.dataset.defaultSrc = el.getAttribute("src") || "";
+    const nextSrc = h.isHl ? el.dataset.defaultSrc : (el.dataset.lighterSrc || "");
+    el.hidden = !nextSrc;
+    if (nextSrc) el.src = nextSrc;
+    el.classList.toggle("logo-lighter", !h.isHl);
+    if (h.isHl) {
+      el.alt = h.name;
+    } else {
+      el.alt = "Lighter";
+    }
+  });
+  document.querySelectorAll("[data-hedge-logo-text]").forEach(el => {
+    el.hidden = h.isHl || !!document.querySelector("[data-hedge-logo]:not([hidden])");
+    el.textContent = h.name;
+  });
+}
+
 /* set text + flash on numeric change */
 function setVal(id, text, numForFlash) {
   const el = $(id); if (!el) return;
@@ -139,6 +170,7 @@ function render(st) {
   ui.lastState = st;
   const live = st.live || {}, health = st.health || {}, stats = st.stats || {}, cfg = st.live_config || {};
   const derived = stats.derived || {};
+  applyHedgeLabels(st);
   // Isolate each card: a render bug in one must NOT flip the connection indicator (poll's catch is
   // strictly for fetch/JSON failures) nor freeze the other cards or the toasts.
   const guard = (name, fn) => { try { fn(); } catch (e) { console.error("render " + name, e); } };
@@ -186,7 +218,8 @@ function renderTopbar(st, live, health, stats) {
 function renderApiLatency(st) {
   const lat = st.api_latency || {};
   $("alAster").textContent = (lat.ok && lat.aster_ms != null) ? lat.aster_ms + "ms" : "—";
-  $("alHl").textContent = (lat.ok && lat.hl_ms != null) ? lat.hl_ms + "ms" : "—";
+  const hedgeMs = lat.hedge_ms ?? lat.hl_ms;
+  $("alHl").textContent = (lat.ok && hedgeMs != null) ? hedgeMs + "ms" : "—";
 }
 
 function parseMarket(cmd) {
@@ -210,7 +243,7 @@ function renderHero(st, live, health, stats, derived) {
   $("wrFill").style.width = wr == null ? "0%" : (wr * 100).toFixed(0) + "%";
   $("wrCount").textContent = derived.priced ? `${derived.wins}/${derived.priced} rounds` : "";
 
-  // equity — full live cross-venue capital: HL accountValue + signed Aster USDC/USDF/USDT.
+  // equity — full live cross-venue capital: hedge account value + signed Aster USDC/USDF/USDT.
   // Aster can carry negative settlement rows, so collectors must not filter to positive balances. On a
   // delta-neutral book the marked equity wobbles with the cross-venue basis and the vs-baseline
   // delta is misleading, so we show equity but defer to the per-round P&L and hide vs-baseline.
@@ -270,6 +303,7 @@ function venueSpreadBps(pair) {
 function renderPriceSpread(st) {
   const val = $("spreadVal"), foot = $("spreadFoot");
   if (!val || !foot) return;
+  const h = hedgeInfo(st);
   const pair = latestVenuePricePair(st);
   const bps = venueSpreadBps(pair);
   if (bps == null) {
@@ -282,8 +316,8 @@ function renderPriceSpread(st) {
   const signVal = Math.abs(bps) < 0.05 ? 0 : bps;
   setVal("spreadVal", f.bps(bps, 1), bps);
   cls(val, "kpi-val", "num", f.sign(signVal));
-  foot.textContent = signVal > 0 ? "Aster above HL" : signVal < 0 ? "Aster below HL" : "flat";
-  foot.title = `Aster ${f.usd(pair.aster, 3)} · HL ${f.usd(pair.hl, 3)}${pair.t ? " · " + utcHMS(pair.t) + " UTC" : ""}`;
+  foot.textContent = signVal > 0 ? `Aster above ${h.short}` : signVal < 0 ? `Aster below ${h.short}` : "flat";
+  foot.title = `Aster ${f.usd(pair.aster, 3)} · ${h.name} ${f.usd(pair.hl, 3)}${pair.t ? " · " + utcHMS(pair.t) + " UTC" : ""}`;
 }
 
 function renderHealth(health) {
@@ -389,7 +423,7 @@ function detectOneSided(live, cfg) {
     (cfgCap == null && equity == null) ? null
       : cfgCap == null ? equity : equity == null ? cfgCap : Math.min(cfgCap, equity);
   const asterCap = effCap(capCfg.aster_notional, eq.aster);
-  const hlCap = effCap(capCfg.hl_notional, eq.hl);
+  const hlCap = effCap(capCfg.hedge_notional ?? capCfg.hl_notional, eq.hedge ?? eq.hl);
   for (const p of pc) {
     const aOrders = oo.filter(o => o.venue === "aster" && o.coin === p.coin);
     if (!aOrders.length || !p.mid) continue;
@@ -405,13 +439,14 @@ function detectOneSided(live, cfg) {
     if (Math.min(asterHead, hlHead) > buffer) continue; // not at capacity -> edge/basis driven, stay silent
     const onHl = hlHead < asterHead;                    // bot's binding leg = min(aster, hl) headroom
     return { coin: p.coin, side: reducing, dir: qty > 0 ? "long" : "short",
-             notional: onHl ? hlPos : asterPos, cap: onHl ? hlCap : asterCap, leg: onHl ? "HL" : "Aster" };
+             notional: onHl ? hlPos : asterPos, cap: onHl ? hlCap : asterCap, leg: onHl ? "hedge" : "Aster" };
   }
   return null;
 }
 
 function renderQuoteNotice(live, cfg) {
   const el = $("quoteNotice"); if (!el) return;
+  const h = hedgeInfo(ui.lastState || {});
   const d = detectOneSided(live, cfg || {});
   if (!d) { el.hidden = true; el.innerHTML = ""; return; }
   const sideWord = d.side === "SELL" ? "ask" : "bid";
@@ -420,7 +455,7 @@ function renderQuoteNotice(live, cfg) {
   const fill = (d.cap && d.notional != null)
     ? `${f.usd(d.notional, 0)} / ${f.usd(d.cap, 0)} deployed${pctFull != null ? ` · ${pctFull.toFixed(0)}%` : ""}`
     : (d.notional != null ? f.usd(d.notional, 0) : "");
-  const legNote = d.leg === "HL" ? " on the HL leg" : "";
+  const legNote = d.leg === "hedge" ? ` on the ${h.short} leg` : "";
   el.hidden = false;
   el.innerHTML = `
     <span class="qn-arrow ${d.side === "SELL" ? "sell" : "buy"}">${arrow}</span>
@@ -434,14 +469,16 @@ function renderHedge(stats) {
   const tag = $("hedgeTag");
   if (stats.empty || !stats.activity) { $("hedgePrimary").textContent = "—"; $("hedgeBreakdown").innerHTML = ""; $("latCaption").textContent = ""; $("latScale").innerHTML = ""; tag.textContent = "—"; cls(tag, "tag"); return; }
   const hq = stats.hedge_quality || {}, act = stats.activity || {};
-  const nonprimary = (hq.fallback || 0) + (hq.unhedged || 0) + (hq.hl_other_cloid || 0) + (hq.hl_nocloid || 0);
+  const other = (hq.hedge_other_client_id ?? hq.hl_other_cloid) || 0;
+  const manual = (hq.hedge_noclient ?? hq.hl_nocloid) || 0;
+  const nonprimary = (hq.fallback || 0) + (hq.unhedged || 0) + other + manual;
   tag.textContent = nonprimary === 0 ? "all clean" : `${nonprimary} non-primary`;
   cls(tag, "tag", nonprimary === 0 ? "tag-ok" : "tag-warn");
   $("hedgePrimary").textContent = `${hq.primary || 0}/${act.rounds || 0}`;
   const chips = [
     chip("fallback", hq.fallback, hq.fallback > 0),
-    chip("recovery", hq.hl_other_cloid, hq.hl_other_cloid > 0),
-    chip("flatten/manual", hq.hl_nocloid, hq.hl_nocloid > 0),
+    chip("recovery", other, other > 0),
+    chip("flatten/manual", manual, manual > 0),
     chip("unhedged", hq.unhedged, hq.unhedged > 0),
   ];
   $("hedgeBreakdown").innerHTML = chips.join("");
@@ -463,6 +500,7 @@ function ls(label, v) { return `<div><b>${v}</b><span>${label}</span></div>`; }
 function renderOrders(live) {
   const body = $("ordersBody"), tag = $("ordersTag"), viz = $("spreadViz");
   const oo = live.open_orders || [];
+  const h = hedgeInfo(ui.lastState || {});
   tag.textContent = `${oo.length} resting`;
   cls(tag, "tag", oo.length ? "tag-ok" : "tag");
   if (!oo.length) {
@@ -471,7 +509,7 @@ function renderOrders(live) {
     return;
   }
   body.innerHTML = oo.map(o => `<tr>
-    <td>${o.venue === "aster" ? "Aster" : "HL"}</td>
+    <td>${o.venue === "aster" ? "Aster" : (o.venue_name || h.short)}</td>
     <td class="coin-tag">${esc(o.coin)}</td>
     <td class="${o.side === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.side)}</td>
     <td class="r">${o.price ? f.usd(o.price, o.price < 10 ? 4 : 3) : "—"}</td>
@@ -543,13 +581,14 @@ function renderConfig(cfg, health) {
   $("cfgLive").innerHTML = liveCoins.length ? liveCoins.map(c => `<span class="chip live">${c}</span>`).join("") : `<span class="muted small">—</span>`;
 }
 
-// "fairly big" decomposition of how the maker quote is built off the HL hedge price.
+// "fairly big" decomposition of how the maker quote is built off the hedge price.
 function renderSpread(st) {
   const wrap = $("spreadViz2"); if (!wrap) return;
   const edge = (st.live_config || {}).edge || {};
   const tag = $("spreadTag");
+  const h = hedgeInfo(st);
   const comps = [
-    { label: "HL taker fee", bps: edge.hyperliquid_taker_fee_bps, cls: "sd-fee" },
+    { label: `${h.name} taker fee`, bps: edge.hedge_taker_fee_bps ?? edge.hyperliquid_taker_fee_bps, cls: "sd-fee" },
     { label: "Aster fee", bps: edge.aster_maker_fee_bps, cls: "sd-fee" },
     { label: "slippage", bps: edge.slippage_buffer_bps, cls: "sd-buf" },
     { label: "latency", bps: edge.latency_buffer_bps, cls: "sd-buf" },
@@ -579,7 +618,7 @@ function renderSpread(st) {
 
   wrap.innerHTML = `
     <div class="sd-ends">
-      <span class="hl-end">◀ HL hedge ${hlMid ? "$" + hlMid.toFixed(3) : ""}</span>
+      <span class="hl-end">◀ ${h.short} hedge ${hlMid ? "$" + hlMid.toFixed(3) : ""}</span>
       <span class="ask-end">Aster ask ${askPx ? "$" + askPx.toFixed(3) : ""} · +${total.toFixed(1)} bps ▶</span>
     </div>
     <div class="sd-bar">${segs}</div>
@@ -670,7 +709,8 @@ function renderBanner(stats, health) {
 
 function renderFooter(live) {
   const a = live.accounts;
-  if (a) $("footAccounts").textContent = `Aster ${f.short(a.aster_user)} · HL ${f.short(a.hl_user)}`;
+  const h = hedgeInfo(ui.lastState || {});
+  if (a) $("footAccounts").textContent = `Aster ${f.short(a.aster_user)} · ${h.short} ${f.short(a.hedge_user || a.hl_user)}`;
 }
 
 /* ----------------------------------------------------------------- events / toasts ----- */
@@ -844,7 +884,7 @@ function drawChart(cv, pts, fills, orders, tMin, tMax, reqEdge) {
     ctx.font = "11px ui-monospace,monospace";
   });
 
-  // price lines (HL under Aster)
+  // price lines (hedge under Aster)
   drawSeries(ctx, pts, "hl", xOf, yOf, "#4fd6e6");
   drawSeries(ctx, pts, "aster", xOf, yOf, "#ffc25c");
 
