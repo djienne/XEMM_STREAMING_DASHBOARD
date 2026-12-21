@@ -7,6 +7,13 @@ services:
     container_name: xemm-dashboard
     restart: unless-stopped
 
+    # 1s-tick archiver + SSH latency probes. Steady CPU is small; the cap bounds
+    # a probe/reconnect spin, and 1g bounds the in-memory tick history that backs
+    # the /api/state view (the durable archive lives on the ./data bind mount).
+    cpus: 0.25
+    mem_limit: 1g
+    memswap_limit: 1g
+
     # Attach to Docker's built-in default bridge instead of letting compose carve out a NEW
     # per-project network (which would allocate a fresh subnet from the address pool each time).
     # No new IP space is consumed; outbound (APIs/WS/SSH) is NATed through the host and the
